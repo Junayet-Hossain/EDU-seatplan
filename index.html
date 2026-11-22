@@ -327,8 +327,8 @@ function getSubgrids(rows, cols, custom) {
 }
 
 // ── ALLOCATE ──────────────────────────────────────────────────────
-function allocate(rooms, courses, slotSortFn, earlyMax) {
-    const OVERFLOW_MAX = Math.min(6, rooms.length);
+function allocate(rooms, courses, slotSortFn, earlyMax, bigFirst) {
+    const OVERFLOW_MAX = 6; // Extra Row allowance per course — no longer tied to number of rooms
     // Threshold for sending a remainder to the Extra Row DURING Pass 1.
     // Default = OVERFLOW_MAX (original behaviour). Lower values keep small remainders competing for later sub-grids.
     const EARLY_MAX = earlyMax!==undefined?Math.min(earlyMax,OVERFLOW_MAX):OVERFLOW_MAX;
@@ -362,7 +362,7 @@ function allocate(rooms, courses, slotSortFn, earlyMax) {
   for(const slot of slots){
         const eligible=courses.filter(c=>remaining[c.code]>0&&!courseRooms[c.code].has(slot.roomId)&&!courseRooms[c.code].has('__pending__'));
     if(!eligible.length)continue;
-        const best=eligible.reduce((b,c)=>{
+      const best=bigFirst?{c:eligible.reduce((b,c)=>remaining[c.code]>remaining[b.code]?c:b)}:eligible.reduce((b,c)=>{
       const need=remaining[c.code],fill=Math.min(need,slot.cap),rem=need-fill;
       const existingSlack=slots.filter(s=>s.course===c.code).reduce((sum,s)=>sum+(s.cap-s.filled),0);
       const canAbsorb=existingSlack>=rem;
@@ -518,6 +518,32 @@ function allocate(rooms, courses, slotSortFn, earlyMax) {
     return{roomAllocations,roomOvf,courseTotals,errors,placed:Object.values(courseTotals).reduce((s,v)=>s+v,0)};
 }
 
+// ── EXTRA-ROW FEASIBILITY ─────────────────────────────────────────
+// Counts Extra Row students that cannot fit into safe (alternating) Front/Back cells
+// of rooms where their course already sits. 0 = every Extra Row student has a safe seat.
+function _extraShortfall(rooms,result){
+  let short=0;
+  for(const e of result.errors){
+    const m=e.match(/^OVERFLOW — (.+?): (\d+) student\(s\)/);if(!m)continue;
+    const course=m[1],need=parseInt(m[2]);let cap=0;
+    for(const room of rooms){
+      const allocs=result.roomAllocations[room.id]||[];
+      if(!allocs.some(a=>a.course===course))continue;
+      const sgs=getSubgrids(room.rows,room.cols,room.custom);const g={};
+      for(const a of allocs){const pos=sgs[a.sgIdx];for(let i=0;i<a.filled;i++){const[r,c]=pos[i];g[`${r},${c}`]=a.course;}}
+      for(const row of (room.rows>1?[1,room.rows]:[1])){ // Front row touches R1, Back row touches last row
+        let last=-9;
+        for(let c=1;c<=room.cols;c++){
+          const ok=[c-1,c,c+1].every(k=>g[`${row},${k}`]!==course);
+          if(ok&&c-last>1){cap++;last=c;} // alternate cells so the course never sits side by side
+        }
+      }
+    }
+    short+=Math.max(0,need-cap);
+  }
+  return short;
+}
+
 // ── BEST ALLOCATE ─────────────────────────────────────────────────
 function bestAllocate(rooms, courses) {
   const totalStudents=courses.reduce((s,c)=>s+c.n,0);
@@ -549,13 +575,14 @@ function bestAllocate(rooms, courses) {
   const earlyVals=[undefined,5,4,3,2,1];
   let best=null;
   outer:
+    for(const bf of [false,true])          // false = original scoring, true = biggest remaining course first
   for(const ev of earlyVals)
   for(const co of courseVariants){
     for(const fn of slotFns){
       const cloned=co.map(c=>({...c}));
-      const result=allocate(rooms,cloned,fn,ev);
+      const result=allocate(rooms,cloned,fn,ev,bf);
       const resultHard=result.errors.filter(e=>!e.startsWith('OVERFLOW')).length;
-      if(ev!==undefined&&resultHard>0)continue; // extra runs may never introduce hard errors
+      if((ev!==undefined||bf)&&resultHard>0)continue; // extra runs may never introduce hard errors
       const bestHard=best?best.errors.filter(e=>!e.startsWith('OVERFLOW')).length:Infinity;
             // Count overflow courses in even-row subgrids (better OVF placement)
       const countEvenSG=r=>Object.values(r.roomAllocations).flat().filter(a=>
@@ -563,7 +590,10 @@ function bestAllocate(rooms, courses) {
       ).length;
       const resultEven=countEvenSG(result);
       const bestEven=best?countEvenSG(best):0;
-      if(!best||result.placed>best.placed||(result.placed===best.placed&&resultHard<bestHard)||(result.placed===best.placed&&resultHard===bestHard&&result.errors.length<best.errors.length)||(result.placed===best.placed&&resultHard===bestHard&&result.errors.length===best.errors.length&&resultEven>bestEven)){
+      result._short=_extraShortfall(rooms,result);
+      const bestShort=best?best._short:Infinity;
+      const same=best&&result.placed===best.placed&&resultHard===bestHard;
+      if(!best||result.placed>best.placed||(result.placed===best.placed&&resultHard<bestHard)||(same&&result._short<bestShort)||(same&&result._short===bestShort&&result.errors.length<best.errors.length)||(same&&result._short===bestShort&&result.errors.length===best.errors.length&&resultEven>bestEven)){
         best=result;
         if(best.placed===totalStudents)break outer;
       }
@@ -613,7 +643,7 @@ function generate() {
     const sgs=getSubgrids(r.rows,r.cols,r.custom);
     return sum+Math.max(...sgs.map(sg=>sg.length));
     },0);
-    const dynamicOvfMax2=Math.min(6,rooms.length);
+    const dynamicOvfMax2=6;
     if(c.n>maxForCourse+dynamicOvfMax2){
       const roomsNeeded=Math.ceil(c.n/Math.max(...rooms.map(r=>Math.max(...getSubgrids(r.rows,r.cols,r.custom).map(sg=>sg.length)))));
       maxPlaceableErrors.push(`${c.code} has ${c.n} students but maximum placeable across current rooms is ${maxForCourse}. Add ${roomsNeeded-rooms.length} more room(s).`);
@@ -624,7 +654,7 @@ function generate() {
     return;
   }
 
-  const dynamicOvfMax=Math.min(6,rooms.length);
+  const dynamicOvfMax=6;
   const ovfBuffer=rooms.length*dynamicOvfMax;
   if(totalStudents>totalSGCap+ovfBuffer){
     document.getElementById('output').innerHTML=`<div class="error-box"><strong>⛔ Infeasible: Not enough usable seats under the no-adjacent rule.</strong><br>Students: <strong>${totalStudents}</strong> &nbsp;|&nbsp; Usable seats: <strong>${totalSGCap}</strong> (+ up to ${ovfBuffer} extra row) &nbsp;|&nbsp; Shortfall: <strong>${totalStudents-totalSGCap-ovfBuffer}</strong><br>Add more rooms or reduce student count. (Raw capacity: ${totalCap})</div>`;
