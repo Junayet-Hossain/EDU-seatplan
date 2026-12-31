@@ -139,8 +139,8 @@
   <aside class="sidebar">
     <div class="panel">
       <div class="panel-title">Exam Details</div>
-      <div class="field"><label>Exam Name</label><input type="text" id="examName" value="Final Exam - Spring 2026"></div>
-      <div class="field"><label>Date</label><input type="text" id="examDate" value="05.05.26"></div>
+      <div class="field"><label>Exam Name</label><input type="text" id="examName" value="Final Exam - Fall 2026"></div>
+      <div class="field"><label>Date</label><input type="text" id="examDate" value="--.01.27"></div>
       <div class="field"><label>Time</label><input type="text" id="examTime" value="7:00 PM – 8:30 PM"></div>
     </div>
     <div class="panel">
@@ -189,7 +189,7 @@ const ROOM_PRESETS = [
   {id:'110',rows:7,cols:4,building:'main'},{id:'111',rows:7,cols:4,building:'main'},
   {id:'114',rows:7,cols:4,building:'main'},{id:'203',rows:7,cols:4,building:'main'},
   {id:'204',rows:7,cols:4,building:'main'},{id:'311',rows:7,cols:4,building:'main'},
-  {id:'312',rows:7,cols:4,building:'main'},{id:'Sem2',rows:8,cols:7,building:'main'},
+  {id:'312',rows:7,cols:4,building:'main'},{id:'Sem1',rows:8,cols:5,building:'main'},{id:'Sem2',rows:8,cols:7,building:'main'},
   {id:'N201',rows:11,cols:4,building:'novus',custom:'n201'},
   {id:'N202',rows:8,cols:4,building:'novus'},{id:'N203',rows:6,cols:6,building:'novus'},
   {id:'N204',rows:6,cols:6,building:'novus'},{id:'N601',rows:8,cols:4,building:'novus'},
@@ -199,19 +199,41 @@ const ROOM_PRESETS = [
 
 // ── STATE ─────────────────────────────────────────────────────────
 let rooms = [];
-let courses = [
-  {code:'CSE101',n:34},{code:'EEE101',n:40},
-  {code:'BBA101',n:34},{code:'MAT101',n:34},
-  {code:'PHY101',n:37},{code:'ECO101',n:35},
-  {code:'CIV101',n:31},{code:'ART101',n:28}
-];
+let courses = []; 
+
+// ── ROOM SIZE, SEAT COUNTER & LOCKED N201 ─────────────────────────
+function setDim(i,key,el,done){
+  const v=Math.min(20,Math.max(1,Math.floor(+el.value)||1));
+  rooms[i][key]=v;
+  if(done)el.value=v; // on leaving the box, show the value actually used
+  updateRoomCounter();
+}
+function updateRoomCounter(){
+  const el=document.getElementById('roomCounter');if(!el)return;
+  const seats=rooms.reduce((s,r)=>s+getSubgrids(r.rows,r.cols,r.custom).reduce((a,sg)=>a+sg.length,0),0);
+  el.innerHTML=`${rooms.length} room${rooms.length!==1?'s':''} selected &nbsp;|&nbsp; <strong style="color:var(--navy)">${seats}</strong> usable seats`;
+}
+function lockedRoomMsg(){
+  alert('N201 has a fixed seat arrangement (columns of 4, 11, 11 and 4 seats = 30) and cannot be changed.\n\nIf you need a different arrangement, please choose another room.');
+}
+function _lockedRoomHtml(i){
+  const box=(label,val)=>`<div><div style="font-size:10px;color:var(--muted);margin-bottom:2px">${label}</div><input type="text" readonly value="${val}" onclick="lockedRoomMsg()" style="width:100%;padding:5px 6px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px;text-align:center;background:#f0f0f0;color:var(--muted);cursor:not-allowed"></div>`;
+  return `<div style="margin-bottom:8px;border:1px solid var(--gold);border-radius:var(--radius);padding:8px;background:var(--white)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <span onclick="lockedRoomMsg()" style="font-size:13px;font-weight:600;cursor:not-allowed">🔒 N201</span>
+      <button class="del-btn" onclick="delRoom(${i})" style="width:26px;height:26px;font-size:18px">×</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1.4fr .8fr 1fr;gap:6px">${box('Seats per column','4, 11, 11, 4')}${box('Cols','4')}${box('Building','Novus')}</div>
+    <div style="margin-top:6px;font-size:10px;color:var(--gold);font-weight:600">Fixed layout = 30 seats. For another arrangement, choose another room.</div>
+  </div>`;
+}
 // ── RENDER SIDEBAR ────────────────────────────────────────────────
 function renderRooms() {
   selectedPresets.clear();
   const usedIds = rooms.map(r => r.id);
   const available = ROOM_PRESETS.filter(p => !usedIds.includes(p.id));
 
-  let html = rooms.map((r, i) => `
+  let html = rooms.map((r, i) => r.custom==='n201' ? _lockedRoomHtml(i) : `
     <div style="margin-bottom:8px;border:1px solid var(--border);border-radius:var(--radius);padding:8px;background:var(--white)">
       <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;margin-bottom:6px">
         <input type="text" value="${r.id}" placeholder="Room name"
@@ -224,13 +246,13 @@ function renderRooms() {
           <div style="font-size:10px;color:var(--muted);margin-bottom:2px">Rows</div>
           <input type="number" min="1" max="20" value="${r.rows}"
             style="width:100%;padding:5px 6px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px;text-align:center"
-            oninput="rooms[${i}].rows=Math.max(1,+this.value||1)">
+            oninput="setDim(${i},'rows',this)" onchange="setDim(${i},'rows',this,true)">
         </div>
         <div>
           <div style="font-size:10px;color:var(--muted);margin-bottom:2px">Cols</div>
           <input type="number" min="1" max="20" value="${r.cols}"
             style="width:100%;padding:5px 6px;border:1px solid var(--border);border-radius:var(--radius);font-size:12px;text-align:center"
-            oninput="rooms[${i}].cols=Math.max(1,+this.value||1)">
+            oninput="setDim(${i},'cols',this)" onchange="setDim(${i},'cols',this,true)">
         </div>
         <div>
           <div style="font-size:10px;color:var(--muted);margin-bottom:2px">Building</div>
@@ -241,7 +263,6 @@ function renderRooms() {
           </select>
         </div>
       </div>
-      ${r.custom==='n201'?`<div style="margin-top:6px;font-size:10px;color:var(--gold);font-weight:600">⚠ N201 custom layout [4,11,11,4] = 30 seats</div>`:''}
     </div>`).join('');
 
   html += `<div style="margin-top:8px">
@@ -253,9 +274,8 @@ function renderRooms() {
     </div>
     <button onclick="addSelectedPresets()" style="width:100%;padding:6px 12px;background:var(--navy);color:var(--white);border:none;border-radius:var(--radius);font-size:12px;cursor:pointer;font-weight:600">+ Add Selected Rooms</button>
   </div>`;
-    const roomCount=rooms.length;
-  const totalSGCapSidebar=rooms.reduce((s,r)=>{const sgs=getSubgrids(r.rows,r.cols,r.custom);return s+sgs.reduce((a,sg)=>a+sg.length,0);},0);
-  document.getElementById('roomList').innerHTML=`<div style="font-size:11px;color:var(--muted);margin-bottom:8px;padding:6px 8px;background:var(--white);border-radius:var(--radius);border:1px solid var(--border)">${roomCount} room${roomCount!==1?'s':''} selected &nbsp;|&nbsp; <strong style="color:var(--navy)">${totalSGCapSidebar}</strong> usable seats</div>`+html;
+  document.getElementById('roomList').innerHTML=`<div id="roomCounter" style="font-size:11px;color:var(--muted);margin-bottom:8px;padding:6px 8px;background:var(--white);border-radius:var(--radius);border:1px solid var(--border)"></div>`+html;
+  updateRoomCounter();
 }
 
 function renderCourses() {
@@ -270,7 +290,7 @@ function renderCourses() {
   updateCourseCounter();
 }
 
-function addRoom()   { rooms.push({id:'Room'+(rooms.length+1),rows:7,cols:4,building:'main'}); renderRooms(); }
+function addRoom()   { let n=rooms.length+1; while(rooms.some(r=>r.id.toLowerCase()==='room'+n))n++; rooms.push({id:'Room'+n,rows:7,cols:4,building:'main'}); renderRooms(); }
 function delRoom(i)  { rooms.splice(i,1); renderRooms(); }
 let selectedPresets = new Set();
 function togglePreset(id) {
@@ -534,6 +554,7 @@ function _extraShortfall(rooms,result){
       for(const row of (room.rows>1?[1,room.rows]:[1])){ // Front row touches R1, Back row touches last row
         let last=-9;
         for(let c=1;c<=room.cols;c++){
+          if(row>1&&room.custom==='n201'&&(c===1||c===4))continue; // N201: no Back seats behind the short columns
           const ok=[c-1,c,c+1].every(k=>g[`${row},${k}`]!==course);
           if(ok&&c-last>1){cap++;last=c;} // alternate cells so the course never sits side by side
         }
@@ -623,6 +644,34 @@ let _lastCourseTotals={};   // preserved for summary rebuild
 let _lastGrids={};          // room grids (R1 adjacency check for manual OVF)
 let _studentIds={};         // {courseCode: raw pasted text} — kept across regenerates
 
+
+// ── INPUT CHECKS & STALE-PLAN GUARD ───────────────────────────────
+let _planSig=''; // sidebar state the current plan was generated from
+function _sidebarSig(){
+  return JSON.stringify([rooms.map(r=>[r.id,r.rows,r.cols,r.building]),courses.filter(c=>c.code&&c.n>0).map(c=>[c.code,c.n])]);
+}
+function _isStale(){return _lastValidCourses.length>0&&_sidebarSig()!==_planSig;}
+function _checkStale(){
+  const el=document.getElementById('staleNote');if(!el)return;
+  el.innerHTML=_isStale()?`<div class="error-box">⚠ <strong>Rooms or courses changed.</strong> The plan below is still the old one. Click <b>⚡ Generate Seat Plan</b> to update it.</div>`:'';
+}
+function _findDups(list){
+  const seen=new Set(),dups=new Set();
+  for(const x of list){const k=x.toLowerCase();if(seen.has(k))dups.add(x);seen.add(k);}
+  return [...dups];
+}
+function _inputErrors(validCourses){
+  const out=[];
+  if(!rooms.length)out.push('Please add at least one room.');
+    if(rooms.some(r=>r.custom!=='n201'&&r.id.replace(/[\s-]/g,'').toLowerCase()==='n201'))out.push('N201 has a fixed layout and cannot be a custom room. Add N201 from the preset list, or choose another room.');
+  if(rooms.some(r=>!r.id))out.push('A room has no name.');
+  const dr=_findDups(rooms.map(r=>r.id).filter(Boolean)),dc=_findDups(validCourses.map(c=>c.code));
+  if(dr.length)out.push(`Duplicate room name: ${dr.map(_escHtml).join(', ')}`);
+  if(dc.length)out.push(`Duplicate course code: ${dc.map(_escHtml).join(', ')}`);
+  return out;
+}
+
+
 // ── GENERATE ──────────────────────────────────────────────────────
 function generate() {
   document.getElementById('output').innerHTML=`<div class="placeholder"><p style="color:var(--muted);font-size:14px">⚡ Generating seat plan...</p></div>`;
@@ -632,6 +681,9 @@ function generate() {
   const validCourses=courses.filter(c=>c.code&&c.n>0);
   const totalStudents=validCourses.reduce((s,c)=>s+c.n,0);
   if(!validCourses.length){document.getElementById('output').innerHTML=`<div class="error-box">Please add at least one course with students.</div>`;return;}
+
+    const inputErrors=_inputErrors(validCourses);
+  if(inputErrors.length){document.getElementById('output').innerHTML=`<div class="error-box"><strong>⛔ Please fix the left panel:</strong><br>${inputErrors.join('<br>')}</div>`;return;}
 
   // SG capacity check
   const totalSGCap=rooms.reduce((s,r)=>{const sgs=getSubgrids(r.rows,r.cols,r.custom);return s+sgs.reduce((a,sg)=>a+sg.length,0);},0);
@@ -708,8 +760,10 @@ if(adjErrors.length)errors.unshift(...adjErrors);
   _lastColourMap=colourMap;
   _qpDismissed=false;
   _lastGrids={};
-  _lastValidCourses=validCourses;
-  _lastRooms=rooms;
+    // Copies, so later sidebar edits cannot alter the generated plan
+  _lastValidCourses=validCourses.map(c=>({...c}));
+  _lastRooms=rooms.map(r=>({...r}));
+  _planSig=_sidebarSig();
   _lastRoomAllocations=roomAllocations;
   _lastRoomOvf=roomOvf;
   _lastCourseTotals={...courseTotals};
@@ -742,7 +796,7 @@ if(adjErrors.length)errors.unshift(...adjErrors);
 
   let html='';
   if(hardErrors.length)html+=`<div class="error-box"><strong>⚠ Warning:</strong><br>${hardErrors.join('<br>')}</div>`;
-  html+=`<div id="progressBar"></div><div id="qpPrompt"></div><div id="ovfNotice"></div>`;
+    html+=`<div id="staleNote" class="no-print"></div><div id="progressBar"></div><div id="qpPrompt"></div><div id="ovfNotice"></div>`;
 
   html+=`<div class="status-bar">
     <div class="stat"><span class="stat-label">Total Students</span><span class="stat-value">${totalStudents}</span></div>
@@ -883,6 +937,8 @@ async function exportDocx(){
   const date=document.getElementById('examDate').value.trim();
   const time=document.getElementById('examTime').value.trim();
   if(!_lastValidCourses.length){alert('Generate a seat plan first.');return;}
+  if(_isStale()&&!confirm('Rooms or courses changed after this plan was generated.\n\nExport the OLD plan anyway? (Cancel, then click Generate to update it.)'))return;
+  const rooms=_lastRooms; // export the generated plan, not the live sidebar
   const sl=_buildStudentListData();
   if(!sl.ok&&!confirm(`Student list is not created.\n\nReason: ${sl.reason}\n\nExport Word without the student list?`))return;
   const validCourses=_lastValidCourses;
@@ -1179,6 +1235,8 @@ function _conflicts(roomId,key,course){
 function _isOvfSafe(roomId,col,course){return _conflicts(roomId,col,course).length===0;}
 
 function _backCellHtml(roomId,c,colourMap){
+  const rm=_lastRooms.find(x=>x.id===roomId);
+  if(rm&&rm.custom==='n201'&&(c===1||c===4))return `<td class="invalid-cell"></td>`; // N201: short columns have no Back seat
   const key='b'+c;
   const val=(_manualCorners[roomId]||{})[key];
   if(val)return `<td data-corner="${roomId}-${key}" class="${colourMap[val]||''}" style="border:2px dashed #c8972a;font-size:10px;font-weight:700;text-align:center;vertical-align:middle">⊕ ${val}<br><small>+1</small><br><span style="font-size:9px;color:#888;text-decoration:underline;cursor:pointer" onclick="assignCorner('${roomId}','${key}','')">undo</span></td>`;
@@ -1441,6 +1499,7 @@ function _qpPrepare(a){
   // Runs on the link click: builds the URL with the summary, then the browser opens it as a normal link (never pop-up blocked)
   let url='print.html';
   if(_lastValidCourses.length){
+        if(_isStale()&&!confirm('Rooms or courses changed after this plan was generated.\n\nOpen Question Paper Printing with the OLD plan anyway?'))return false;
     if(!_planFinal()&&!confirm('The seat plan is not final yet (students still waiting for a seat) — room counts may change.\n\nOpen Question Paper Printing with the current counts anyway?'))return false;
     _saveSummary();
     url+='#d='+encodeURIComponent(JSON.stringify(_summaryPayload()));
@@ -1519,6 +1578,7 @@ function _buildStudentListData(){
 window.addEventListener('beforeunload',e=>{
   if(_lastValidCourses.length){e.preventDefault();e.returnValue='';}
 });
+for(const ev of ['input','change','click'])document.querySelector('.sidebar').addEventListener(ev,_checkStale);
 renderRooms();
 renderCourses();
 </script>
