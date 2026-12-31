@@ -48,7 +48,7 @@ th .del{color:#ffd0d0}
   <a href="index.html">← Seat Plan Generator</a>
 </header>
 <main>
-  <div class="card">
+    <div class="card">
     <h2>1 · Exam details &amp; Summary Table</h2>
     <div class="hint">Copies per course and room. Imported automatically when opened from the Seat Plan Generator. Otherwise load the last generated plan, paste the Summary Table (copied from the Word file or Excel), or enter it manually. All numbers can be edited.</div>
     <div class="row" style="margin-bottom:10px">
@@ -74,12 +74,14 @@ th .del{color:#ffd0d0}
     <div class="hint">Choose the PDF for each course. Courses without a PDF are skipped with a warning.</div>
     <div id="papers" class="papers"></div>
   </div>
-
-  <div class="card">
+    <div class="card">
     <h2>3 · Build the print file</h2>
-    <div class="hint">Each room batch starts with a separator page (room, course, expected students, Present/Absent). After building, open the PDF, press Ctrl+P, keep Copies = 1 and print as the green message says.</div>
-    <label class="muted" style="display:block;margin-bottom:10px"><input type="checkbox" id="forceDuplex"> Always prepare for double-sided printing (blank back after every separator, even for 1-page papers)</label>
+    <div class="hint">Each room batch starts with a cover page (room, course, expected students, Present/Absent). After building, download the PDF and follow the print steps shown below it. Keep Copies = 1.</div>
+    <label class="muted" style="display:block;margin-bottom:6px"><input type="checkbox" id="crossCover" checked> Crosswise covers (cover pages from the other A4 tray; files are split at 20 covers, the Ricoh limit)</label>
+    <label class="muted" style="display:block;margin-bottom:6px"><input type="checkbox" id="forceDuplex"> Always prepare for double-sided printing (even for 1-page papers)</label>
+    <label class="muted" style="display:block;margin-bottom:10px"><input type="checkbox" id="coverBack" checked> Blank back page after each cover in double-sided files (untick only if the test print shows question 1 starting on the back of a sheet)</label>
     <div class="row">
+      <button class="btn" onclick="build('test')">🧪 Small test file</button>
       <button class="btn primary" onclick="build('course')">📑 Build per-course PDFs</button>
       <button class="btn primary" onclick="build('room')">🗂 Build master PDF (room by room)</button>
     </div>
@@ -194,82 +196,123 @@ function downloadPdf(bytes,fname){
   a.download=fname;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
-function drawSep(p,font,bold,w,h,exam,when,roomId,code,n,rgb){
-  const navy=rgb(0.42,0.06,0.1),grey=rgb(0.35,0.35,0.35),black=rgb(0,0,0);
-  const center=(t,y,size,f,col)=>p.drawText(t,{x:Math.max(40,(w-f.widthOfTextAtSize(t,size))/2),y,size,font:f,color:col});
+const A4=[595.28,841.89],MAX_COVERS=20; // Ricoh driver accepts at most 20 designated pages per job
+function drawSep(p,font,bold,exam,when,roomId,code,n,rgb){
+  const[w,h]=A4,navy=rgb(0.42,0.06,0.1),grey=rgb(0.35,0.35,0.35),black=rgb(0,0,0);
+  const center=(t,y,size,f,col)=>{
+    size=Math.min(size,size*(w-100)/Math.max(1,f.widthOfTextAtSize(t,size))); // shrink long names to fit
+    p.drawText(t,{x:(w-f.widthOfTextAtSize(t,size))/2,y,size,font:f,color:col});
+  };
   p.drawRectangle({x:36,y:36,width:w-72,height:h-72,borderColor:navy,borderWidth:3});
-  let y=h-110;
-  center(exam,y,16,bold,navy);y-=24;
-  center(when,y,12,font,grey);y-=70;
-  center('ROOM',y,14,font,grey);y-=60;
-  center(roomId,y,54,bold,navy);y-=60;
-  center('COURSE',y,14,font,grey);y-=44;
-  center(code,y,34,bold,black);y-=60;
-  center(`Expected students: ${n}`,y,20,bold,black);y-=60;
-  center('Present: ____________',y,18,font,black);y-=40;
-  center('Absent:  ____________',y,18,font,black);y-=60;
-  center('Invigilator signature: ____________________',y,13,font,grey);
+  // Room + course on both ends: one of them stays visible where a crosswise cover sticks out
+  const strip=`${roomId}  |  ${code}`;
+  center(strip,h-92,40,bold,black);center(strip,64,40,bold,black);
+  for(const y of [h-115,115])p.drawLine({start:{x:36,y},end:{x:w-36,y},thickness:1.5,color:navy});
+  center(exam,690,16,bold,navy);center(when,668,12,font,grey);
+  center('ROOM',630,14,font,grey);center(roomId,545,96,bold,navy);
+  center('COURSE',500,14,font,grey);center(code,452,44,bold,black);
+  center(`Expected students: ${n}`,395,20,bold,black);
+  center('Present: ____________',340,18,font,black);
+  center('Absent:  ____________',295,18,font,black);
+  center('Invigilator signature: ____________________',200,13,font,grey);
+}
+function splitBatches(batches){ // max 20 covers per file, cut between rooms where possible
+  const parts=[];let cur=[];
+  for(let i=0;i<batches.length;){
+    let j=i;while(j<batches.length&&batches[j].room===batches[i].room)j++;
+    const grp=batches.slice(i,j);i=j;
+    if(cur.length&&cur.length+grp.length>MAX_COVERS){parts.push(cur);cur=[];}
+    for(const b of grp){if(cur.length===MAX_COVERS){parts.push(cur);cur=[];}cur.push(b);}
+  }
+  if(cur.length)parts.push(cur);
+  return parts;
+}
+function copyCovers(btn){
+  const box=btn.previousElementSibling;box.select();
+  const done=()=>{btn.textContent='✓ Copied';setTimeout(()=>btn.textContent='Copy',1500);};
+  if(navigator.clipboard)navigator.clipboard.writeText(box.value).then(done,()=>{if(document.execCommand('copy'))done();});
+  else if(document.execCommand('copy'))done();
 }
 async function build(mode){
-  const msg=$('msg');
+  const msg=$('msg'),test=mode==='test';
   if(!window.PDFLib){alert('PDF library not loaded. Check your internet connection and reload the page.');return;}
   const active=S.courses.filter(c=>total(c)>0);
   if(!active.length){alert('The Summary Table is empty. Add it first (step 1).');return;}
   if(!active.some(c=>papers[c.code])){alert('Upload at least one question paper PDF first (step 2).');return;}
-  const missing=active.filter(c=>!papers[c.code]).map(c=>c.code);
+  const missing=test?[]:active.filter(c=>!papers[c.code]).map(c=>c.code);
   if(missing.length&&!confirm(`No PDF uploaded for: ${missing.join(', ')}\n\nThese courses will be skipped. Continue?`))return;
 
   msg.style.color='var(--muted)';msg.textContent='⏳ Building PDF…';
   try{
-    const{PDFDocument,StandardFonts,rgb}=PDFLib;
+    const{PDFDocument,StandardFonts,rgb,degrees}=PDFLib;
     const clean=s=>String(s).replace(/[^\x20-\x7E]/g,'-'); // standard PDF font: English letters/numbers only
     const exam=clean(S.exam),when=clean(S.date+'  |  '+S.time);
     const tag=(S.date||'exam').replace(/[^\w]+/g,'_');
-    const force=$('forceDuplex').checked;
+    const force=$('forceDuplex').checked,cross=$('crossCover').checked,coverBack=$('coverBack').checked;
 
+    // Embed a paper as it looks on screen: respects page rotation and crop, portrait or landscape
+    async function embedPaper(out,code){
+      const src=(await PDFDocument.load(papers[code].bytes)).getPages();
+      const boxes=src.map(p=>p.getCropBox());
+      const emb=await out.embedPages(src,boxes.map(b=>({left:b.x,bottom:b.y,right:b.x+b.width,top:b.y+b.height})));
+      return emb.map((e,i)=>{
+        const w=boxes[i].width,h=boxes[i].height,a=((src[i].getRotation().angle%360)+360)%360;
+        const pos={0:[0,0],90:[0,w],180:[w,h],270:[h,0]}[a]||[0,0];
+        return{e,size:a%180?[h,w]:[w,h],draw:{x:pos[0],y:pos[1],width:w,height:h,rotate:degrees(-a)}};
+      });
+    }
     async function makeDoc(batches){
       const out=await PDFDocument.create();
       const font=await out.embedFont(StandardFonts.Helvetica),bold=await out.embedFont(StandardFonts.HelveticaBold);
       const duplex=force||batches.some(b=>papers[b.code].pages>1); // any multi-page paper → prepare whole file for double-sided
-      const cache={};
+      const cache={},covers=[];
       for(const b of batches){
-        if(!cache[b.code]){ // embed each paper once, reuse for every copy (small file)
-          const src=await PDFDocument.load(papers[b.code].bytes);
-          cache[b.code]=await out.embedPdf(src,src.getPageIndices());
-        }
-        const emb=cache[b.code],w=emb[0].width,h=emb[0].height;
-        drawSep(out.addPage([w,h]),font,bold,w,h,exam,when,clean(b.room),clean(b.code),b.n,rgb);
-        if(duplex)out.addPage([w,h]);                       // blank back of separator
+        const pages=cache[b.code]||(cache[b.code]=await embedPaper(out,b.code)); // embed each paper once, reuse for every copy
+        drawSep(out.addPage(A4),font,bold,exam,when,clean(b.room),clean(b.code),b.n,rgb);
+        covers.push(out.getPageCount());                      // page number of this cover
+        if(duplex&&coverBack)out.addPage(A4);                 // blank back of cover
         for(let k=0;k<b.n;k++){
-          for(const e of emb){const p=out.addPage([e.width,e.height]);p.drawPage(e,{x:0,y:0,width:e.width,height:e.height});}
-          if(duplex&&emb.length%2)out.addPage([w,h]);         // pad odd-page papers: each copy starts on a new sheet
+          for(const q of pages)out.addPage(q.size).drawPage(q.e,q.draw);
+          if(duplex&&pages.length%2)out.addPage(pages[0].size); // pad odd-page papers: each copy starts on a new sheet
         }
       }
-      return{bytes:await out.save(),duplex,pages:out.getPageCount()};
+      return{bytes:await out.save(),duplex,pages:out.getPageCount(),covers};
     }
 
     const files=[];
-    if(mode==='course'){
+    const addFiles=(name,batches)=>{
+      const parts=cross?splitBatches(batches):[batches];
+      parts.forEach((b,i)=>files.push({name:`${name}${parts.length>1?`_part${i+1}`:''}.pdf`,batches:b}));
+    };
+    if(test){
+      const c=active.filter(x=>papers[x.code]).sort((a,b)=>papers[b.code].pages-papers[a.code].pages)[0]; // longest paper
+      addFiles('QP_TEST',['TEST 1','TEST 2'].map(room=>({code:c.code,room,n:2})));
+    } else if(mode==='course'){
       for(const c of active){
         if(!papers[c.code])continue;
-        const b=S.rooms.map(r=>({code:c.code,room:r,n:+c.counts[r]||0})).filter(x=>x.n>0);
-        files.push({name:`QP_${c.code.replace(/[^\w.-]+/g,'_')}_${tag}.pdf`,batches:b});
+        addFiles(`QP_${c.code.replace(/[^\w.-]+/g,'_')}_${tag}`,S.rooms.map(r=>({code:c.code,room:r,n:+c.counts[r]||0})).filter(x=>x.n>0));
       }
     } else {
       const b=[];
       for(const r of S.rooms)for(const c of active){const n=+c.counts[r]||0;if(n&&papers[c.code])b.push({code:c.code,room:r,n});}
-      files.push({name:`QP_Master_${tag}.pdf`,batches:b});
+      addFiles(`QP_Master_${tag}`,b);
     }
 
     const report=[];
     for(const f of files){
       const res=await makeDoc(f.batches);
       const url=URL.createObjectURL(new Blob([res.bytes],{type:'application/pdf'}));
-      report.push(`<a href="${url}" download="${esc(f.name)}" style="color:var(--navy);font-weight:700">⬇ ${esc(f.name)}</a> — ${res.pages} pages — print <b>${res.duplex?'DOUBLE-sided (flip on long edge)':'SINGLE-sided'}</b>`);
+      report.push(`<div style="border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;margin-top:8px;color:var(--text)"><a href="${url}" download="${esc(f.name)}" style="color:var(--navy);font-weight:700">⬇ ${esc(f.name)}</a> — ${res.pages} pages — print <b>${res.duplex?'DOUBLE-sided (flip on long edge)':'SINGLE-sided'}</b>${cross?`<div class="row" style="margin-top:4px"><span class="muted">Cover pages (${res.covers.length}):</span><input type="text" readonly value="${res.covers.join(',')}" onclick="this.select()" style="flex:1;min-width:160px;font-family:monospace"><button class="btn small" onclick="copyCovers(this)">Copy</button></div>`:''}</div>`);
     }
+    const steps=cross?`<div style="background:#fffbea;border:1px solid #f0c040;border-radius:var(--radius);padding:10px 14px;margin-top:10px;color:#7a5500"><b>Print steps (Ricoh), for each file:</b><ol style="padding-left:20px">
+      <li>Download the file, open it and press Ctrl+P. Print all pages, Copies = 1.</li>
+      <li>Open the printer's Properties → <b>Detailed Settings</b>. Set the normal paper to <b>one fixed tray</b> (not Auto).</li>
+      <li>Under <b>Cover/Slip/Designate</b>, tick <b>Designate/Chapter</b> → <b>Details</b>.</li>
+      <li>Page Number: paste this file's cover pages. Print Mode: <b>Designation</b>, with printing on the sheet. Input Tray: <b>the other tray</b>.</li>
+      <li>Press OK and print. Change the page numbers for the next file.</li></ol></div>`:'';
     msg.style.color='var(--green)';
-    msg.innerHTML='✓ Ready — click each file to download:<br>'+report.join('<br>')+(missing.length?`<br><span style="color:var(--red)">Skipped (no PDF): ${esc(missing.join(', '))}</span>`:'');
-    if(files.length===1)msg.querySelector('a').click(); // single file (e.g. master PDF): download automatically
+    msg.innerHTML='✓ Ready — click each file to download:'+report.join('')+steps+(missing.length?`<br><span style="color:var(--red)">Skipped (no PDF): ${esc(missing.join(', '))}</span>`:'');
+    if(files.length===1)msg.querySelector('a').click(); // single file: download automatically
   }catch(e){
     msg.style.color='var(--red)';msg.textContent='✗ Failed: '+e.message;
   }
