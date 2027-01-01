@@ -629,6 +629,86 @@ function bestAllocate(rooms, courses) {
   return best;
 }
 
+// ── EXTRA-ROW REDUCER (runs after bestAllocate, never replaces it) ─
+// Only acts when the plan has Extra Row / unplaced students. Searches other course→sub-grid
+// assignments under the same rules (one course per sub-grid, one sub-grid per course per room).
+// The new plan is used only if it is better and not worse in any respect; otherwise the original is returned.
+function improveAllocation(rooms,courses,orig){
+  const MAXX=6,N=courses.length;
+  const total=courses.reduce((s,c)=>s+c.n,0);
+  if(orig.placed>=total)return orig;                       // no Extra Row → plan untouched
+  const slots=[];
+  rooms.forEach((r,ri)=>getSubgrids(r.rows,r.cols,r.custom).forEach((seats,sgIdx)=>{if(seats.length)slots.push({ri,sgIdx,seats,cap:seats.length});}));
+  const M=slots.length,cap=slots.reduce((s,x)=>s+x.cap,0);
+  let seed=12345;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;}; // fixed seed: same input → same plan
+  const idx={};courses.forEach((c,i)=>idx[c.code]=i);
+  const A=new Int16Array(M).fill(-1),sum=new Int32Array(N),cnt=new Int32Array(N),inRoom=rooms.map(()=>new Uint8Array(N));
+  const cost=i=>{const d=courses[i].n-sum[i];return d<=0?0:!cnt[i]?1000*courses[i].n:d>MAXX?1000*d:10*d;}; // unplaced ≫ Extra Row
+  const put=(s,c)=>{const x=slots[s],o=A[s];if(o>=0){sum[o]-=x.cap;cnt[o]--;inRoom[x.ri][o]=0;}A[s]=c;if(c>=0){sum[c]+=x.cap;cnt[c]++;inRoom[x.ri][c]=1;}};
+  const all=()=>{let t=0;for(let i=0;i<N;i++)t+=cost(i);return t;};
+  const load=a=>{for(let s=0;s<M;s++)put(s,-1);for(let s=0;s<M;s++)if(a[s]>=0)put(s,a[s]);};
+  const start=new Int16Array(M).fill(-1);
+  rooms.forEach((r,ri)=>(orig.roomAllocations[r.id]||[]).forEach(a=>{start[slots.findIndex(x=>x.ri===ri&&x.sgIdx===a.sgIdx)]=idx[a.course];}));
+  // One random legal move; returns undo list or null
+  const move=()=>{
+    const s=Math.floor(rnd()*M),a=A[s];
+    if(rnd()<.5){
+      const c=Math.floor(rnd()*N);if(c===a||inRoom[slots[s].ri][c])return null;
+      put(s,c);return[[s,a]];
+    }
+    const t=Math.floor(rnd()*M),b=A[t];if(s===t||a===b)return null;
+    const rs=slots[s].ri,rt=slots[t].ri;
+    if(rs!==rt&&((a>=0&&inRoom[rt][a])||(b>=0&&inRoom[rs][b])))return null;
+    put(s,-1);put(t,-1);put(s,b);put(t,a);return[[s,a],[t,b]];
+  };
+  const undo=u=>{for(const[s]of u)put(s,-1);for(const[s,c]of u)put(s,c);};
+  // Turn an assignment into the same result format as allocate()
+  const build=()=>{
+    const roomAllocations={},courseTotals={},errors=[],un={};rooms.forEach(r=>roomAllocations[r.id]=[]);let parts=0;
+    courses.forEach((c,i)=>{
+      let left=c.n;const used=[];
+      for(const x of slots.filter((_,s)=>A[s]===i).sort((p,q)=>q.cap-p.cap)){
+        const f=Math.min(left,x.cap);if(!f)break;left-=f;parts++;used.push(rooms[x.ri].id);
+        roomAllocations[rooms[x.ri].id].push({sgIdx:x.sgIdx,course:c.code,filled:f,cap:x.cap,seats:x.seats});
+      }
+      if(used.length)courseTotals[c.code]=c.n-left;
+      if(left>MAXX||(left&&!used.length)){un[c.code]=left;errors.push(`${c.code}: ${left} student(s) could not be placed — add a row to a room.`);}
+      else if(left)errors.push(`OVERFLOW — ${c.code}: ${left} student(s) could not be seated. Add manually to any of these rooms where this course already has seats: ${used.join(', ')}`);
+    });
+    const roomOvf={};rooms.forEach(r=>roomOvf[r.id]={left:null,right:null});
+    const res={roomAllocations,roomOvf,courseTotals,errors,placed:Object.values(courseTotals).reduce((s,v)=>s+v,0)};
+    res._short=_extraShortfall(rooms,res);res._parts=parts;res._un=un;
+    res._hard=Object.values(un).reduce((s,v)=>s+v,0);
+    return res;
+  };
+  const o={hard:courses.reduce((s,c)=>s+(c._unplaced||0),0),short:_extraShortfall(rooms,orig)};
+  const ok=r=>r._hard<=o.hard&&r.placed>=orig.placed&&r._short<=o.short&&(r._hard<o.hard||r.placed>orig.placed||r._short<o.short);
+  const rank=r=>[r._hard,r._short,-r.placed,r._parts];
+  const less=(a,b)=>{for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]<b[i];return false;};
+  let best=null;
+  const consider=()=>{const r=build();if(ok(r)&&(!best||less(rank(r),rank(best))))best=r;return r;};
+  const floor=10*Math.max(0,total-cap);
+  for(let run=0;run<6;run++){
+    // Phase 1: simulated annealing on the number of Extra Row students
+    load(start);let cur=all(),bc=cur,ba=A.slice();const K=40000;
+    for(let k=0;k<K&&bc>floor;k++){
+      const u=move();if(!u)continue;const nw=all(),T=20*Math.pow(.02,k/K);
+      if(nw<=cur||rnd()<Math.exp((cur-nw)/T)){cur=nw;if(cur<bc){bc=cur;ba=A.slice();}}else undo(u);
+    }
+    // Phase 2: keep that number, look for safe Extra Row seats and fewer room splits
+    load(ba);let cr=consider();
+    for(let k=0;k<1500;k++){
+      const u=move();if(!u)continue;
+      if(all()>bc){undo(u);continue;}
+      const r=consider();
+      if(!less(rank(cr),rank(r))||rnd()<.02)cr=r;else undo(u);
+    }
+  }
+  if(!best)return orig;
+  for(const c of courses)c._unplaced=best._un[c.code]||0;
+  return best;
+}
+
 // ── COLOURS ───────────────────────────────────────────────────────
 const COLOURS=['c0','c1','c2','c3','c4','c5','c6','c7','c8','c9','c10','c11','c12'];
 
@@ -713,7 +793,7 @@ function generate() {
     return;
   }
 
-  const{roomAllocations,roomOvf,courseTotals,errors}=bestAllocate(rooms,validCourses);
+  const{roomAllocations,roomOvf,courseTotals,errors}=improveAllocation(rooms,validCourses,bestAllocate(rooms,validCourses));
 
 // Post-generation adjacency validator
 const adjErrors=[];
